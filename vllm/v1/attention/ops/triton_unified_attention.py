@@ -992,6 +992,18 @@ def unified_attention(
     if tuned_large_head:
         TILE_SIZE_PREFILL = 128
 
+    # SM75 (Turing) guard: pre-Ampere GPUs have a 64 KB shared-memory limit.
+    # At head_size 512 (Gemma4 global-attention layers) a 32-row FP16 KV tile
+    # is 32 KB, and Triton's default 3 pipeline stages needs 96 KB. Use a
+    # 16-row tile (3 x 16 KB = 48 KB). SM75-specific; not upstream behavior.
+    if (
+        head_size >= 512
+        and current_platform.is_cuda()
+        and not current_platform.has_device_capability(80)
+    ):
+        TILE_SIZE_PREFILL = min(TILE_SIZE_PREFILL, 16)
+        TILE_SIZE_DECODE = min(TILE_SIZE_DECODE, 16)
+
     # USE_TD requires BLOCK_SIZE % TILE_SIZE == 0 (enforced by a
     # ``tl.static_assert`` in the kernel).  The default prefill tile
     # size (32) is larger than a common ``block_size=16``, so clamp it
