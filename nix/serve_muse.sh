@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Serve Muse Glimmer 1.5 30B NVFP4 TP2 from the fork runtime venv (.venv-def). Owner-present (NVLink/NCCL).
-# Usage: nix/serve_muse.sh --owner-present [MAX_LEN]   Env: PORT UTIL MAX_SEQS(16) SPEC(0|1) SPEC_TOKENS SPEC_ATTN(drafter backend, e.g. TRITON_ATTN) MAX3D(Triton split-K max query len, 8) ATTN(TRITON_ATTN) DEVSHELL(build = nvcc+ninja for FlashInfer JIT; default = runtime only) EAGER(0 default: graphs) NUMA_NODE MODEL DRAFT EXTRA_ARGS
+# Usage: nix/serve_muse.sh --owner-present [MAX_LEN]   Env: VISION(0|1) IMAGES(4) IMAGE_TOKENS(1024 per image) PORT UTIL MAX_SEQS(16) SPEC(0|1) SPEC_TOKENS SPEC_ATTN(drafter backend, e.g. TRITON_ATTN) MAX3D(Triton split-K max query len, 8) ATTN(TRITON_ATTN) DEVSHELL(build = nvcc+ninja for FlashInfer JIT; default = runtime only) EAGER(0 default: graphs) NUMA_NODE MODEL DRAFT EXTRA_ARGS
 # Stop: systemctl --user stop def-muse-serve (never pkill -f)
 # Fastest measured: PROFILE=fast nix/serve_muse.sh --owner-present 40960
 set -euo pipefail
@@ -19,7 +19,10 @@ LOG=${LOG:-$HOME/ai/v100-vllm/results/muse/def-serve-$(date +%Y%m%d-%H%M%S).log}
 ARGS=(serve "$MODEL" --served-model-name muse-glimmer --tensor-parallel-size 2 --dtype half
   --max-model-len "${1:-40960}" --gpu-memory-utilization "${UTIL:-0.88}" --max-num-seqs "${MAX_SEQS:-16}"
   --host 127.0.0.1 --port "${PORT:-8000}" --enable-auto-tool-choice --tool-call-parser muse_glimmer
-  --reasoning-parser muse_glimmer --language-model-only --attention-backend "${ATTN:-TRITON_ATTN}" --no-enable-prefix-caching)
+  --reasoning-parser muse_glimmer --attention-backend "${ATTN:-TRITON_ATTN}" --no-enable-prefix-caching)
+# VISION=1: keep the vision tower (needs a checkpoint whose vision weights are fp16-safe, e.g. the hybrid built by
+# ~/ai/v100-vllm/tools/muse/vision/build_vision_fp16_checkpoint.py); IMAGES = images per prompt (4).
+if [[ "${VISION:-0}" == "1" ]]; then ARGS+=(--limit-mm-per-prompt "{\"image\":${IMAGES:-4},\"video\":0}" --mm-processor-kwargs "{\"images_kwargs\":{\"max_image_tokens\":${IMAGE_TOKENS:-1024}}}"); else ARGS+=(--language-model-only); fi
 [[ "${EAGER:-0}" == "1" ]] && ARGS+=(--enforce-eager)
 [[ "${SPEC:-0}" == "1" ]] && ARGS+=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$DRAFT\",\"num_speculative_tokens\":${SPEC_TOKENS:-15}${SPEC_ATTN:+,\"attention_backend\":\"$SPEC_ATTN\"}}")
 # shellcheck disable=SC2206
