@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Serve Muse Glimmer 1.5 30B NVFP4 TP2 from the fork runtime venv (.venv-def). Owner-present (NVLink/NCCL).
+# Usage: nix/serve_muse.sh --owner-present [MAX_LEN]   Env: PORT UTIL MAX_SEQS(16) SPEC(0|1) SPEC_TOKENS SPEC_ATTN(drafter backend, e.g. TRITON_ATTN) MAX3D(Triton split-K max query len, 8) ATTN(TRITON_ATTN) DEVSHELL(build = nvcc+ninja for FlashInfer JIT; default = runtime only) EAGER(0 default: graphs) NUMA_NODE MODEL DRAFT EXTRA_ARGS
+# Stop: systemctl --user stop def-muse-serve (never pkill -f)
+set -euo pipefail
+[[ "${1:-}" == "--owner-present" ]] || { echo "needs --owner-present" >&2; exit 2; }; shift
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+MUSE_ROOT=${MUSE_ROOT:-$HOME/ai/muse-tp2}
+MODEL=${MODEL:-/mnt/nvme-1t-01/models/Muse-Glimmer-1.5-30B-NVFP4}
+DRAFT=${DRAFT:-/mnt/nvme-1t-01/models/Muse-Glimmer-1.5-30B-NVFP4-assistant}
+LOG=${LOG:-$HOME/ai/v100-vllm/results/muse/def-serve-$(date +%Y%m%d-%H%M%S).log}; mkdir -p "$(dirname "$LOG")"
+ARGS=(serve "$MODEL" --served-model-name muse-glimmer --tensor-parallel-size 2 --dtype half
+  --max-model-len "${1:-40960}" --gpu-memory-utilization "${UTIL:-0.88}" --max-num-seqs "${MAX_SEQS:-16}"
+  --host 127.0.0.1 --port "${PORT:-8000}" --enable-auto-tool-choice --tool-call-parser muse_glimmer
+  --reasoning-parser muse_glimmer --language-model-only --attention-backend "${ATTN:-TRITON_ATTN}" --no-enable-prefix-caching)
+[[ "${EAGER:-0}" == "1" ]] && ARGS+=(--enforce-eager)
+[[ "${SPEC:-0}" == "1" ]] && ARGS+=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$DRAFT\",\"num_speculative_tokens\":${SPEC_TOKENS:-15}${SPEC_ATTN:+,\"attention_backend\":\"$SPEC_ATTN\"}}")
+# shellcheck disable=SC2206
+ARGS+=(${EXTRA_ARGS:-})
+NUMA=(); [[ -n "${NUMA_NODE:-}" ]] && NUMA=(numactl --cpunodebind="$NUMA_NODE" --membind="$NUMA_NODE")
+printf -v CMD '%q ' "${ARGS[@]}"
+nvidia-smi --query-gpu=index,name,memory.used,power.limit --format=csv
+systemd-run --user --unit=def-muse-serve --collect -p MemoryMax="${MEM_MAX:-100G}" -p MemorySwapMax=0 -E VLLM_LOGGING_LEVEL=INFO -E VLLM_MAX_3D_QUERY_LEN="${MAX3D:-8}" \
+  "${NUMA[@]}" bash -c "cd '$HERE' && nix develop .#${DEVSHELL:-build} -c bash -c '\$MUSE_ROOT/.venv-def/bin/vllm $CMD' > '$LOG' 2>&1"
+echo "started def-muse-serve on 127.0.0.1:${PORT:-8000}; log $LOG"
