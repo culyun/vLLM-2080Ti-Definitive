@@ -2,11 +2,16 @@
 # Serve Muse Glimmer 1.5 30B NVFP4 TP2 from the fork runtime venv (.venv-def). Owner-present (NVLink/NCCL).
 # Usage: nix/serve_muse.sh --owner-present [MAX_LEN]   Env: PORT UTIL MAX_SEQS(16) SPEC(0|1) SPEC_TOKENS SPEC_ATTN(drafter backend, e.g. TRITON_ATTN) MAX3D(Triton split-K max query len, 8) ATTN(TRITON_ATTN) DEVSHELL(build = nvcc+ninja for FlashInfer JIT; default = runtime only) EAGER(0 default: graphs) NUMA_NODE MODEL DRAFT EXTRA_ARGS
 # Stop: systemctl --user stop def-muse-serve (never pkill -f)
-# Fastest measured (2026-12-20): UTIL=0.92 ATTN=FLASHINFER SPEC_ATTN=TRITON_ATTN MAX_SEQS=4 SPEC=1 \
-#   EXTRA_ARGS="--max-num-batched-tokens 4096 --enable-prefix-caching" (drafter on Triton so it is CUDA-graph captured)
+# Fastest measured: PROFILE=fast nix/serve_muse.sh --owner-present 40960
 set -euo pipefail
 [[ "${1:-}" == "--owner-present" ]] || { echo "needs --owner-present" >&2; exit 2; }; shift
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# PROFILE=fast = fastest measured config (2026-12-20): FlashInfer target attention, Humming NVFP4 linears,
+# DFlash2 with the drafter on Triton (CUDA-graph captured), 4 seqs, prefix cache. Individual env vars still override.
+if [[ "${PROFILE:-}" == "fast" ]]; then
+  : "${UTIL:=0.92}" "${ATTN:=FLASHINFER}" "${SPEC:=1}" "${SPEC_ATTN:=TRITON_ATTN}" "${MAX_SEQS:=4}"
+  : "${EXTRA_ARGS:=--max-num-batched-tokens 4096 --enable-prefix-caching --linear-backend humming}"
+fi
 MUSE_ROOT=${MUSE_ROOT:-$HOME/ai/muse-tp2}
 MODEL=${MODEL:-/mnt/nvme-1t-01/models/Muse-Glimmer-1.5-30B-NVFP4}
 DRAFT=${DRAFT:-/mnt/nvme-1t-01/models/Muse-Glimmer-1.5-30B-NVFP4-assistant}
